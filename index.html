@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>대한민국 지금 기온</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #667085; --line: #e4e7ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111418; --card: #1a1f26; --text: #e8eaed; --muted: #98a2b3; --line: #2a313a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+         background: var(--bg); color: var(--text); }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .stat .label { font-size: 13px; color: var(--muted); }
+  .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  .toolbar button { border: 1px solid var(--line); background: var(--card); color: var(--text);
+                    border-radius: 8px; padding: 6px 12px; font-size: 14px; cursor: pointer; }
+  .toolbar button.on { border-color: var(--text); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+          border-left: 6px solid var(--c, #ccc); }
+  .card .top { display: flex; justify-content: space-between; align-items: baseline; }
+  .card .city { font-weight: 600; font-size: 16px; }
+  .card .region { font-size: 12px; color: var(--muted); }
+  .card .temp { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .card .meta { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .card svg { display: block; width: 100%; height: 40px; margin-top: 8px; }
+  .legend { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-top: 20px; }
+  .legend .bar { flex: 0 0 220px; height: 10px; border-radius: 5px;
+    background: linear-gradient(90deg, #3b5bdb, #4dabf7, #8ce99a, #ffd43b, #ff922b, #e03131); }
+  .err { color: #e03131; }
+  footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>대한민국 지금 기온</h1>
+  <p class="sub" id="updated">불러오는 중…</p>
+
+  <section class="summary">
+    <div class="stat"><div class="label">가장 따뜻한 곳</div><div class="value" id="hot">–</div></div>
+    <div class="stat"><div class="label">가장 추운 곳</div><div class="value" id="cold">–</div></div>
+    <div class="stat"><div class="label">전국 평균</div><div class="value" id="avg">–</div></div>
+  </section>
+
+  <div class="toolbar">
+    <span style="font-size:13px;color:var(--muted)">정렬</span>
+    <button data-sort="region" class="on">지역순</button>
+    <button data-sort="hot">높은 기온순</button>
+    <button data-sort="cold">낮은 기온순</button>
+    <button id="refresh">새로고침</button>
+  </div>
+
+  <section class="grid" id="grid"></section>
+
+  <div class="legend"><span>-15°</span><div class="bar"></div><span>35°</span>
+    <span style="margin-left:8px">카드 아래 선은 최근 24시간 기온</span></div>
+
+  <footer>데이터: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0) · 10분마다 자동 갱신</footer>
+</main>
+
+<script>
+const CITIES = [
+  ["서울", "수도권", 37.5665, 126.9780], ["인천", "수도권", 37.4563, 126.7052], ["수원", "수도권", 37.2636, 127.0286],
+  ["춘천", "강원", 37.8813, 127.7298], ["강릉", "강원", 37.7519, 128.8761], ["대전", "충청", 36.3504, 127.3845],
+  ["청주", "충청", 36.6424, 127.4890], ["전주", "전라", 35.8242, 127.1480], ["광주", "전라", 35.1595, 126.8526],
+  ["목포", "전라", 34.8118, 126.3922], ["여수", "전라", 34.7604, 127.6622], ["대구", "경상", 35.8714, 128.6014],
+  ["안동", "경상", 36.5684, 128.7294], ["포항", "경상", 36.0190, 129.3435], ["울산", "경상", 35.5384, 129.3114],
+  ["부산", "경상", 35.1796, 129.0756], ["창원", "경상", 35.2280, 128.6811], ["제주", "제주", 33.4996, 126.5312],
+  ["서귀포", "제주", 33.2541, 126.5600],
+];
+const WMO = {0:"맑음",1:"대체로 맑음",2:"구름 조금",3:"흐림",45:"안개",48:"안개",51:"이슬비",53:"이슬비",55:"이슬비",
+  56:"어는 이슬비",57:"어는 이슬비",61:"비",63:"비",65:"강한 비",66:"어는 비",67:"어는 비",71:"눈",73:"눈",75:"많은 눈",
+  77:"싸락눈",80:"소나기",81:"소나기",82:"강한 소나기",85:"눈 소나기",86:"눈 소나기",95:"뇌우",96:"뇌우",99:"뇌우"};
+
+let rows = [], sortMode = "region";
+
+function color(t) {
+  const stops = [[-15,[59,91,219]],[-3,[77,171,247]],[8,[140,233,154]],[18,[255,212,59]],[26,[255,146,43]],[35,[224,49,49]]];
+  if (t <= stops[0][0]) return `rgb(${stops[0][1]})`;
+  for (let i = 1; i < stops.length; i++) {
+    if (t <= stops[i][0]) {
+      const [t0,c0] = stops[i-1], [t1,c1] = stops[i], k = (t - t0) / (t1 - t0);
+      return `rgb(${c0.map((v,j) => Math.round(v + (c1[j]-v)*k))})`;
+    }
+  }
+  return `rgb(${stops[stops.length-1][1]})`;
+}
+
+function spark(vals, c) {
+  if (!vals.length) return "";
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const pts = vals.map((v, i) => `${(i/(vals.length-1)*200).toFixed(1)},${(36 - (v-lo)/span*32).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 200 40" preserveAspectRatio="none" aria-label="24시간 기온 ${lo.toFixed(1)}~${hi.toFixed(1)}°">
+    <polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function render() {
+  const list = [...rows];
+  if (sortMode === "hot") list.sort((a,b) => b.t - a.t);
+  if (sortMode === "cold") list.sort((a,b) => a.t - b.t);
+  document.getElementById("grid").innerHTML = list.map(r => {
+    const c = color(r.t);
+    return `<article class="card" style="--c:${c}">
+      <div class="top"><span class="city">${r.name}</span><span class="region">${r.region}</span></div>
+      <div class="temp">${r.t.toFixed(1)}°</div>
+      <div class="meta">체감 ${r.feels.toFixed(1)}° · ${WMO[r.code] ?? "–"} · 습도 ${r.hum}%</div>
+      <div class="meta">오늘 최저 ${r.min.toFixed(0)}° / 최고 ${r.max.toFixed(0)}°</div>
+      ${spark(r.hist, c)}
+    </article>`;
+  }).join("");
+}
+
+async function load() {
+  const q = new URLSearchParams({
+    latitude: CITIES.map(c => c[2]).join(","), longitude: CITIES.map(c => c[3]).join(","),
+    current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code",
+    hourly: "temperature_2m", daily: "temperature_2m_max,temperature_2m_min",
+    past_hours: 24, forecast_hours: 1, forecast_days: 1, timezone: "Asia/Seoul",
+  });
+  try {
+    const res = await fetch("https://api.open-meteo.com/v1/forecast?" + q);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    let data = await res.json();
+    if (!Array.isArray(data)) data = [data];
+    rows = data.map((d, i) => ({
+      name: CITIES[i][0], region: CITIES[i][1],
+      t: d.current.temperature_2m, feels: d.current.apparent_temperature,
+      hum: d.current.relative_humidity_2m, code: d.current.weather_code,
+      min: d.daily.temperature_2m_min[0], max: d.daily.temperature_2m_max[0],
+      hist: d.hourly.temperature_2m.filter(v => v != null).slice(-25),
+    }));
+    const hot = rows.reduce((a,b) => b.t > a.t ? b : a), cold = rows.reduce((a,b) => b.t < a.t ? b : a);
+    document.getElementById("hot").textContent = `${hot.name} ${hot.t.toFixed(1)}°`;
+    document.getElementById("cold").textContent = `${cold.name} ${cold.t.toFixed(1)}°`;
+    document.getElementById("avg").textContent = `${(rows.reduce((s,r) => s + r.t, 0) / rows.length).toFixed(1)}°`;
+    const time = data[0].current.time.replace("T", " ");
+    document.getElementById("updated").textContent = `기준 시각 ${time} (한국 시간) · 전국 ${rows.length}개 도시`;
+    render();
+  } catch (e) {
+    document.getElementById("updated").innerHTML = `<span class="err">날씨를 불러오지 못했습니다 (${e.message}). 잠시 후 새로고침해 주세요.</span>`;
+  }
+}
+
+document.querySelectorAll("[data-sort]").forEach(b => b.onclick = () => {
+  sortMode = b.dataset.sort;
+  document.querySelectorAll("[data-sort]").forEach(x => x.classList.toggle("on", x === b));
+  render();
+});
+document.getElementById("refresh").onclick = load;
+load();
+setInterval(load, 10 * 60 * 1000);
+</script>
+</body>
+</html>
